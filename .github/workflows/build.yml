@@ -4,9 +4,8 @@ permissions:
   contents: read
 jobs:
   build:
-    # Icon Composer's asset compiler needs the matching macOS 26 runtime.
-    # macOS 15 runners crash inside AssetCatalogAgent before compiling the icon.
-    runs-on: macos-26
+    # The layered icon was authored with Icon Composer 27; actool 26 cannot open it.
+    runs-on: xcode-27
     steps:
       - uses: actions/checkout@v4
       - name: Select Xcode with Icon Composer
@@ -18,9 +17,9 @@ jobs:
               with open(path + '/Contents/Info.plist', 'rb') as f:
                   version = plistlib.load(f)['CFBundleShortVersionString']
               numbers = tuple(int(v) for v in version.split('.') if v.isdigit())
-              if numbers and numbers[0] >= 26:
+              if numbers and numbers[0] >= 27:
                   candidates.append((numbers, path))
-          assert candidates, 'Xcode 26+ is required for the layered icon'
+          assert candidates, 'Xcode 27+ is required for the layered icon'
           subprocess.run(['sudo', 'xcode-select', '-s', max(candidates)[1] + '/Contents/Developer'], check=True)
           PY
       - run: bash scripts/test.sh

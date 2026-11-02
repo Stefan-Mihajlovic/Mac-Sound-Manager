@@ -5,7 +5,7 @@ For a larger change, open an issue first so we can agree on the behavior and sco
 
 ## Local setup
 
-1. Clone this repository and open `Mac Sound Manager.xcodeproj` in Xcode 26 or newer.
+1. Clone this repository and open `Mac Sound Manager.xcodeproj` in Xcode 27 or newer.
 2. Build with `bash scripts/build.sh`.
 3. Run `bash scripts/test.sh` before submitting a change.
 4. For a universal release build and DMG, run `bash scripts/package-dmg.sh`.

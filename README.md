@@ -44,7 +44,7 @@ Native macOS mixer built with SwiftUI, AppKit, Core Audio, and a macOS-only DSP 
 
 Create a universal Intel/Apple Silicon DMG with `bash scripts/package-dmg.sh`. The development package appears in `dist/` and is locally signed, not notarized.
 
-Requires **Xcode 26 or newer** for the Icon Composer asset. Deployment target is macOS 14.2. The Xcode project is checked in; XcodeGen is optional unless regenerating it.
+Requires **Xcode 27 or newer** for the Icon Composer asset. Deployment target is macOS 14.2. The Xcode project is checked in; XcodeGen is optional unless regenerating it.
 
 ```sh
 bash scripts/build.sh
