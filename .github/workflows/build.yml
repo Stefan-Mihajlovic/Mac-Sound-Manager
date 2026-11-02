@@ -4,7 +4,9 @@ permissions:
   contents: read
 jobs:
   build:
-    runs-on: macos-15
+    # Icon Composer's asset compiler needs the matching macOS 26 runtime.
+    # macOS 15 runners crash inside AssetCatalogAgent before compiling the icon.
+    runs-on: macos-26
     steps:
       - uses: actions/checkout@v4
       - name: Select Xcode with Icon Composer
