@@ -1,0 +1,15 @@
+.DS_Store
+build/
+dist/
+*.xcuserstate
+xcuserdata/
+.swiftpm/
+.build/
+
+# Local experiments and private machine settings
+Design/Archived/
+Design/IconLayers/
+.env
+.env.*
+*.p12
+*.mobileprovision

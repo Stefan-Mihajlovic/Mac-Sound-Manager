@@ -1,0 +1,29 @@
+name: Mac build
+on: [push, pull_request, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Select Xcode with Icon Composer
+        run: |
+          python3 - <<'PY'
+          import glob, plistlib, subprocess
+          candidates = []
+          for path in glob.glob('/Applications/Xcode*.app'):
+              with open(path + '/Contents/Info.plist', 'rb') as f:
+                  version = plistlib.load(f)['CFBundleShortVersionString']
+              numbers = tuple(int(v) for v in version.split('.') if v.isdigit())
+              if numbers and numbers[0] >= 26:
+                  candidates.append((numbers, path))
+          assert candidates, 'Xcode 26+ is required for the layered icon'
+          subprocess.run(['sudo', 'xcode-select', '-s', max(candidates)[1] + '/Contents/Developer'], check=True)
+          PY
+      - run: bash scripts/test.sh
+      - run: bash scripts/package-dmg.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Mac-Sound-Manager-development
+          path: dist/*.dmg

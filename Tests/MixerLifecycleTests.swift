@@ -1,0 +1,107 @@
+import AppKit
+import CoreAudio
+
+@MainActor final class TestRoute: AppAudioRouting {
+    var processes: [AudioObjectID] = []
+    var peak: Float = 0
+    var onInterruption: (() -> Void)?
+    var received = AppSoundSettings()
+    var stopped = false
+    func start(processes: [AudioObjectID], settings: AppSoundSettings) async throws {
+        self.processes = processes; received = settings
+    }
+    func apply(_ settings: AppSoundSettings) { received = settings }
+    func stop() { stopped = true }
+}
+
+@main struct MixerLifecycleTests {
+    @MainActor static func main() async {
+        let suite = "SoundManager.tests.\(UUID().uuidString)"
+        let prefs = UserDefaults(suiteName: suite)!
+        defer { prefs.removePersistentDomain(forName: suite) }
+        var apps = [AudioApplication(id: "test.music", name: "Music", icon: nil, processes: [])]
+        var made: [TestRoute] = []
+        let mixer = MixerStore(preferences: prefs, monitorHardware: false, inventory: { apps }, makeRoute: {
+            let route = TestRoute(); made.append(route); return route
+        })
+        precondition(mixer.applications.count == 1, "An open app without audio must be visible")
+        mixer.update("test.music") { $0.volume = 0.35; $0.muted = true; $0.bands[0] = 4 }
+        precondition(made.isEmpty && mixer.armedIDs.contains("test.music"), "An idle setting must queue without opening a tap")
+        apps[0].processes = [123]
+        mixer.refresh()
+        await Task.yield()
+        precondition(made.count == 1 && made[0].received.volume == 0.35 && made[0].received.muted)
+        precondition(made[0].received.bands[0] == 4, "The first route must receive all prepared settings")
+        mixer.update("test.music") { $0.volume = 0.7 }
+        precondition(made[0].received.volume == 0.7, "Live edits must reach the existing route")
+        apps[0].processes = [456]
+        mixer.refresh()
+        await Task.yield()
+        precondition(made.count == 2 && made[0].stopped && made[1].received.volume == 0.7)
+        mixer.setPower(false)
+        precondition(made.last!.stopped && mixer.armedIDs.contains("test.music"))
+        precondition(mixer.sound("test.music").volume == 0.7, "Power-off must preserve saved settings")
+        mixer.update("test.music") { $0.volume = 0.45; $0.balance = -0.25 }
+        mixer.refresh()
+        await Task.yield()
+        precondition(made.count == 2, "Power-off must prevent reconnection, including control edits")
+        let offRestored = MixerStore(preferences: prefs, monitorHardware: false, inventory: { apps }, makeRoute: {
+            fatalError("A mixer reopened while off must not create routes")
+        })
+        precondition(!offRestored.isPoweredOn && offRestored.sound("test.music").volume == 0.45)
+        mixer.setPower(true)
+        await Task.yield()
+        precondition(made.count == 3 && made[2].received.volume == 0.45 && made[2].received.balance == -0.25)
+        mixer.update("test.music") { $0.volume = 0.7 }
+        apps = []
+        mixer.refresh()
+        precondition(made.last!.stopped && mixer.armedIDs.contains("test.music"), "App exit must stop capture but keep the prepared preference")
+        let restored = MixerStore(preferences: prefs, monitorHardware: false, inventory: { [] }, makeRoute: { TestRoute() })
+        precondition(restored.armedIDs.contains("test.music") && restored.sound("test.music").volume == 0.7)
+        restored.stopAll()
+        precondition(restored.armedIDs.isEmpty)
+        let parent = Hardware.outerApplicationURL(URL(fileURLWithPath: "/Applications/Microsoft Edge.app/Contents/Frameworks/Microsoft Edge Helper.app/Contents/MacOS/helper"))
+        precondition(parent?.path == "/Applications/Microsoft Edge.app", "Helpers must map to the outer app")
+        precondition(Hardware.outerApplicationURL(URL(fileURLWithPath: "/usr/bin/afplay")) == nil)
+        let presetApp = "test.presets"
+        precondition(!restored.hasUnsavedEQ(presetApp), "Flat must not offer a redundant save")
+        restored.update(presetApp) { $0.volume = 0.25; $0.balance = -0.5; $0.muted = true }
+        precondition(!restored.hasUnsavedEQ(presetApp), "Only EQ edits count as preset changes")
+        restored.update(presetApp) { $0.bands = SoundPreset.bass.bands }
+        precondition(!restored.hasUnsavedEQ(presetApp))
+        restored.update(presetApp) { $0.bands[3] += 0.25 }
+        precondition(restored.hasUnsavedEQ(presetApp), "Editing an applied preset must allow saving")
+        let curve = restored.sound(presetApp).bands
+        let saved = try! restored.savePreset(name: "  My bass  ", bands: curve)
+        precondition(saved.name == "My bass" && !restored.hasUnsavedEQ(presetApp))
+        restored.update(presetApp) { $0.bands[0] -= 0.5 }
+        precondition(restored.hasUnsavedEQ(presetApp), "Editing a custom preset must allow another save")
+        precondition(restored.savedPresets[0].bands == curve, "Editing EQ must not mutate the saved curve")
+        for invalidName in ["", "  ", "MY BASS", "Flat", String(repeating: "x", count: 65)] {
+            do { try restored.savePreset(name: invalidName, bands: curve); preconditionFailure("Invalid/duplicate name accepted") }
+            catch { }
+        }
+        do { try restored.savePreset(name: "Invalid", bands: [Double.nan]); preconditionFailure("Invalid bands accepted") }
+        catch { }
+        let presetReload = MixerStore(preferences: prefs, monitorHardware: false, inventory: { [] }, makeRoute: { TestRoute() })
+        precondition(presetReload.savedPresets.count == 1 && presetReload.savedPresets[0].id == saved.id)
+        presetReload.update(presetApp) { $0.bands = presetReload.savedPresets[0].bands }
+        precondition(!presetReload.hasUnsavedEQ(presetApp))
+        precondition(presetReload.sound(presetApp).volume == 0.25 && presetReload.sound(presetApp).balance == -0.5 && presetReload.sound(presetApp).muted)
+        presetReload.update("another.app") { $0.bands = presetReload.savedPresets[0].bands }
+        precondition(presetReload.sound("another.app").bands == curve && presetReload.sound("another.app").volume == 1)
+        let kept = try! presetReload.savePreset(name: "Keep me", bands: SoundPreset.bass.bands)
+        try! presetReload.deletePreset(saved.id)
+        precondition(presetReload.savedPresets.map(\.id) == [kept.id], "Delete only the chosen preset")
+        precondition(presetReload.sound(presetApp).bands == curve && presetReload.sound("another.app").bands == curve,
+                     "Deleting a preset must leave applied EQ unchanged")
+        precondition(presetReload.hasUnsavedEQ(presetApp), "A deleted curve can be saved again")
+        let afterDelete = MixerStore(preferences: prefs, monitorHardware: false, inventory: { [] }, makeRoute: { TestRoute() })
+        precondition(afterDelete.savedPresets.map(\.id) == [kept.id], "Deletion must survive restart")
+        try! afterDelete.deletePreset(kept.id)
+        try! afterDelete.deletePreset(kept.id)
+        precondition(afterDelete.savedPresets.isEmpty)
+        print("Preset checks passed: change detection, EQ-only scope, name validation, immutable snapshots, persistence, reuse across apps and deletion without changing applied EQ.")
+        print("Mixer lifecycle checks passed: idle inventory, prepared settings, first route, live update, process replacement, close/reopen persistence, bypass, helper ownership.")
+    }
+}

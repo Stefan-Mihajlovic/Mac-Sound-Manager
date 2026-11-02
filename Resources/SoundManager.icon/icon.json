@@ -1,0 +1,122 @@
+{
+  "features" : [
+    "refractivity"
+  ],
+  "fill" : {
+    "automatic-gradient" : "extended-srgb:0.94000,0.96500,0.98500,1.00000"
+  },
+  "groups" : [
+    {
+      "layers" : [
+        {
+          "image-name" : "FaderGrips.svg",
+          "name" : "Grip highlights"
+        }
+      ],
+      "name" : "Grip highlights",
+      "refractivity" : {
+        "depth" : 0,
+        "enabled" : false,
+        "strength" : 0.5
+      },
+      "shadow" : {
+        "kind" : "neutral",
+        "opacity" : 0
+      },
+      "translucency" : {
+        "enabled" : true,
+        "value" : 0.05
+      }
+    },
+    {
+      "blur-material" : 0.5,
+      "layers" : [
+        {
+          "image-name" : "CyanFader.svg",
+          "name" : "Cyan fader"
+        },
+        {
+          "image-name" : "BlueFader.svg",
+          "name" : "Blue fader"
+        },
+        {
+          "glass" : true,
+          "image-name" : "AmberFader.svg",
+          "name" : "Amber fader"
+        }
+      ],
+      "name" : "Glass faders",
+      "refractivity" : {
+        "depth" : 0.08,
+        "enabled" : true,
+        "strength" : 0.18
+      },
+      "shadow" : {
+        "kind" : "neutral",
+        "opacity" : 0.2
+      },
+      "translucency" : {
+        "enabled" : true,
+        "value" : 0.42
+      }
+    },
+    {
+      "layers" : [
+        {
+          "image-name" : "CyanLevel.svg",
+          "name" : "Cyan level"
+        },
+        {
+          "image-name" : "BlueLevel.svg",
+          "name" : "Blue level"
+        },
+        {
+          "image-name" : "AmberLevel.svg",
+          "name" : "Amber level"
+        }
+      ],
+      "name" : "Channel levels",
+      "refractivity" : {
+        "depth" : 0.08,
+        "enabled" : false,
+        "strength" : 0.25
+      },
+      "shadow" : {
+        "kind" : "neutral",
+        "opacity" : 0.15
+      },
+      "translucency" : {
+        "enabled" : true,
+        "value" : 0.18
+      }
+    },
+    {
+      "layers" : [
+        {
+          "image-name" : "MixerRails.svg",
+          "name" : "Slider rails"
+        }
+      ],
+      "name" : "Recessed rails",
+      "refractivity" : {
+        "depth" : 0,
+        "enabled" : false,
+        "strength" : 0.5
+      },
+      "shadow" : {
+        "kind" : "neutral",
+        "opacity" : 0.08
+      },
+      "translucency" : {
+        "enabled" : true,
+        "value" : 0.25
+      }
+    }
+  ],
+  "supported-platforms" : {
+    "circles" : [
+      "watchOS"
+    ],
+    "squares" : "shared"
+  }
+}
