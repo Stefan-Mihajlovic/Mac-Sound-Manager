@@ -10,7 +10,9 @@
 		2750BB54C1CF3EBEB871192E /* MacSoundManagerApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 712EBE99A8A903CF4433E089 /* MacSoundManagerApp.swift */; };
 		2F54EBB3F9A1AC43FC0B14C7 /* AppDetailView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2C840EF4AE6DDCDD8011201B /* AppDetailView.swift */; };
 		384F8E3B73FA8D54D500EF1D /* ProcessAudioRoute.swift in Sources */ = {isa = PBXBuildFile; fileRef = C071D034906AB1C5D2F1D0D1 /* ProcessAudioRoute.swift */; };
+		3C4EEC7E60CAA5FECDB10D1C /* AudioDevices.swift in Sources */ = {isa = PBXBuildFile; fileRef = A18BBBEAF8284C8208197A1D /* AudioDevices.swift */; };
 		4CD4783AF67D7D8328A18144 /* NativeVerticalSlider.swift in Sources */ = {isa = PBXBuildFile; fileRef = F6374BC9167ED694AE173691 /* NativeVerticalSlider.swift */; };
+		6E3FAC01D0B3EF35B7722315 /* QuickMixer.swift in Sources */ = {isa = PBXBuildFile; fileRef = E6F59279405F4F4A20BDD225 /* QuickMixer.swift */; };
 		7A58B1FCD6DD507D727C5352 /* LICENSE in Resources */ = {isa = PBXBuildFile; fileRef = 6D3FAC045E4C79204D281FCA /* LICENSE */; };
 		7E236625315A8BAD692360CF /* SoundManager.icon in Resources */ = {isa = PBXBuildFile; fileRef = 11244C25844A2212D26739F1 /* SoundManager.icon */; };
 		80EA6A709CB79B1907A41C3D /* MixerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B8CB4610818BD54B47AEEC40 /* MixerView.swift */; };
@@ -34,9 +36,11 @@
 		712EBE99A8A903CF4433E089 /* MacSoundManagerApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacSoundManagerApp.swift; sourceTree = "<group>"; };
 		79929DED75632AD86B3B2CF8 /* NativeDSP.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = NativeDSP.c; sourceTree = "<group>"; };
 		84B13BAAB33D7C97B18855AB /* AudioHardware.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AudioHardware.swift; sourceTree = "<group>"; };
+		A18BBBEAF8284C8208197A1D /* AudioDevices.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AudioDevices.swift; sourceTree = "<group>"; };
 		B8CB4610818BD54B47AEEC40 /* MixerView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MixerView.swift; sourceTree = "<group>"; };
 		C071D034906AB1C5D2F1D0D1 /* ProcessAudioRoute.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProcessAudioRoute.swift; sourceTree = "<group>"; };
 		C5A4FEEB5171692F155F72A6 /* SoundModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SoundModel.swift; sourceTree = "<group>"; };
+		E6F59279405F4F4A20BDD225 /* QuickMixer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QuickMixer.swift; sourceTree = "<group>"; };
 		E94967AD4C09D62BECF39696 /* DockIcon.icns */ = {isa = PBXFileReference; lastKnownFileType = image.icns; path = DockIcon.icns; sourceTree = "<group>"; };
 		F6374BC9167ED694AE173691 /* NativeVerticalSlider.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeVerticalSlider.swift; sourceTree = "<group>"; };
 		FA4F4689830E4E7491826F99 /* NativeDSP.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = NativeDSP.h; sourceTree = "<group>"; };
@@ -49,6 +53,7 @@
 				2C840EF4AE6DDCDD8011201B /* AppDetailView.swift */,
 				B8CB4610818BD54B47AEEC40 /* MixerView.swift */,
 				F6374BC9167ED694AE173691 /* NativeVerticalSlider.swift */,
+				E6F59279405F4F4A20BDD225 /* QuickMixer.swift */,
 				43A849B4FC728D10829E579B /* SettingsView.swift */,
 			);
 			path = Views;
@@ -57,6 +62,7 @@
 		550D3D128DC12285252E7B4B /* Audio */ = {
 			isa = PBXGroup;
 			children = (
+				A18BBBEAF8284C8208197A1D /* AudioDevices.swift */,
 				84B13BAAB33D7C97B18855AB /* AudioHardware.swift */,
 				79929DED75632AD86B3B2CF8 /* NativeDSP.c */,
 				FA4F4689830E4E7491826F99 /* NativeDSP.h */,
@@ -179,6 +185,7 @@
 			files = (
 				CEFCB7E65EA492E2216052C2 /* AppAppearance.swift in Sources */,
 				2F54EBB3F9A1AC43FC0B14C7 /* AppDetailView.swift in Sources */,
+				3C4EEC7E60CAA5FECDB10D1C /* AudioDevices.swift in Sources */,
 				C5051ECF10745F862BA9A9A8 /* AudioHardware.swift in Sources */,
 				2750BB54C1CF3EBEB871192E /* MacSoundManagerApp.swift in Sources */,
 				A8D62F99457608FC310E2886 /* MixerStore.swift in Sources */,
@@ -186,6 +193,7 @@
 				8D3A54E52E1F0C770BF0E3F7 /* NativeDSP.c in Sources */,
 				4CD4783AF67D7D8328A18144 /* NativeVerticalSlider.swift in Sources */,
 				384F8E3B73FA8D54D500EF1D /* ProcessAudioRoute.swift in Sources */,
+				6E3FAC01D0B3EF35B7722315 /* QuickMixer.swift in Sources */,
 				E05DCFA608E0D388D81E3976 /* SettingsView.swift in Sources */,
 				AFFF146F6DE81D7FCAC52813 /* SoundModel.swift in Sources */,
 			);

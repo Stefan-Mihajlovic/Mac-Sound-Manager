@@ -10,6 +10,9 @@ struct AudioApplication: Identifiable {
 }
 
 struct AppSoundSettings: Codable {
+    // UIDs survive device reconnection; Core Audio object IDs do not.
+    var outputDeviceUID: String?
+    var outputDeviceName: String?
     var volume: Double = 1
     var muted = false
     var balance: Double = 0

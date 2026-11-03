@@ -1,5 +1,8 @@
 import AppKit
 import CoreAudio
+import Observation
+
+@MainActor final class InventoryChangeCounter { var value = 0 }
 
 @MainActor final class TestRoute: AppAudioRouting {
     var processes: [AudioObjectID] = []
@@ -7,8 +10,10 @@ import CoreAudio
     var onInterruption: (() -> Void)?
     var received = AppSoundSettings()
     var stopped = false
-    func start(processes: [AudioObjectID], settings: AppSoundSettings) async throws {
+    var outputDeviceID: AudioObjectID = 0
+    func start(processes: [AudioObjectID], settings: AppSoundSettings, outputDeviceID: AudioObjectID) async throws {
         self.processes = processes; received = settings
+        self.outputDeviceID = outputDeviceID
     }
     func apply(_ settings: AppSoundSettings) { received = settings }
     func stop() { stopped = true }
@@ -21,10 +26,24 @@ import CoreAudio
         defer { prefs.removePersistentDomain(forName: suite) }
         var apps = [AudioApplication(id: "test.music", name: "Music", icon: nil, processes: [])]
         var made: [TestRoute] = []
-        let mixer = MixerStore(preferences: prefs, monitorHardware: false, inventory: { apps }, makeRoute: {
+        var inventoryReads = 0
+        let mixer = MixerStore(preferences: prefs, monitorHardware: false, inventory: {
+            inventoryReads += 1
+            return apps
+        }, makeRoute: {
             let route = TestRoute(); made.append(route); return route
         })
         precondition(mixer.applications.count == 1, "An open app without audio must be visible")
+        // Repeated inventory checks must not invalidate a view observing the list.
+        let inventoryChanges = InventoryChangeCounter()
+        withObservationTracking { _ = mixer.applications } onChange: {
+            MainActor.assumeIsolated { inventoryChanges.value += 1 }
+        }
+        mixer.refresh()
+        precondition(inventoryChanges.value == 0, "Unchanged inventory must not redraw the mixer")
+        apps[0].isPlaying = true
+        mixer.refresh()
+        precondition(inventoryChanges.value == 1 && mixer.applications[0].isPlaying, "Playback changes must still reach views")
         mixer.update("test.music") { $0.volume = 0.35; $0.muted = true; $0.bands[0] = 4 }
         precondition(made.isEmpty && mixer.armedIDs.contains("test.music"), "An idle setting must queue without opening a tap")
         apps[0].processes = [123]
@@ -39,6 +58,9 @@ import CoreAudio
         await Task.yield()
         precondition(made.count == 2 && made[0].stopped && made[1].received.volume == 0.7)
         mixer.setPower(false)
+        let readsWhileOff = inventoryReads
+        for _ in 0..<20 { mixer.refreshAudioActivity() }
+        precondition(inventoryReads == readsWhileOff, "Off must ignore background/queued audio refreshes")
         precondition(made.last!.stopped && mixer.armedIDs.contains("test.music"))
         precondition(mixer.sound("test.music").volume == 0.7, "Power-off must preserve saved settings")
         mixer.update("test.music") { $0.volume = 0.45; $0.balance = -0.25 }
@@ -50,6 +72,10 @@ import CoreAudio
         })
         precondition(!offRestored.isPoweredOn && offRestored.sound("test.music").volume == 0.45)
         mixer.setPower(true)
+        await Task.yield()
+        let readsWhileOn = inventoryReads
+        mixer.refreshAudioActivity()
+        precondition(inventoryReads == readsWhileOn + 1, "On must resume audio discovery")
         await Task.yield()
         precondition(made.count == 3 && made[2].received.volume == 0.45 && made[2].received.balance == -0.25)
         mixer.update("test.music") { $0.volume = 0.7 }
@@ -101,7 +127,83 @@ import CoreAudio
         try! afterDelete.deletePreset(kept.id)
         try! afterDelete.deletePreset(kept.id)
         precondition(afterDelete.savedPresets.isEmpty)
+        let queuedRoute = TestRoute()
+        let queuedMixer = MixerStore(preferences: prefs, monitorHardware: false, inventory: {
+            [AudioApplication(id: "test.queued", name: "Queued", icon: nil, processes: [789])]
+        }, makeRoute: { queuedRoute })
+        queuedMixer.update("test.queued") { $0.volume = 0.5 }
+        queuedMixer.setPower(false)
+        await Task.yield()
+        precondition(queuedRoute.stopped && queuedRoute.processes.isEmpty && queuedMixer.enabledIDs.isEmpty,
+                     "Power-off must cancel a queued start before it opens an audio tap")
+        await routingChecks()
         print("Preset checks passed: change detection, EQ-only scope, name validation, immutable snapshots, persistence, reuse across apps and deletion without changing applied EQ.")
         print("Mixer lifecycle checks passed: idle inventory, prepared settings, first route, live update, process replacement, close/reopen persistence, bypass, helper ownership.")
+    }
+
+    @MainActor static func routingChecks() async {
+        let suite = "SoundManager.routing.\(UUID().uuidString)"
+        let prefs = UserDefaults(suiteName: suite)!
+        defer { prefs.removePersistentDomain(forName: suite) }
+        let speaker = AudioDevice(id: 1, uid: "speakers", name: "Speakers")
+        let usb = AudioDevice(id: 2, uid: "usb", name: "USB headphones", sampleRate: 44100)
+        var state = AudioDeviceState(devices: [speaker, usb], output: 1)
+        let apps = [AudioApplication(id: "music", name: "Music", icon: nil, processes: [11]),
+                    AudioApplication(id: "chat", name: "Chat", icon: nil, processes: [22])]
+        var routes: [TestRoute] = []
+        let mixer = MixerStore(preferences: prefs, monitorHardware: false, inventory: { apps }, readDevices: { state }, makeRoute: {
+            let route = TestRoute(); routes.append(route); return route
+        })
+        mixer.selectOutput("usb", for: "music")
+        mixer.enable(apps[1])
+        mixer.refreshDevices()
+        precondition(routes.count == 2, "Hardware callbacks must not replace queued starts")
+        await Task.yield()
+        precondition(routes[0].outputDeviceID == 2 && routes[1].outputDeviceID == 1, "Apps must route independently")
+        mixer.update("music") { $0.volume = 0.4; $0.bands[0] = 3 }
+        state.devices[1].outputVolume = 0.6
+        mixer.refreshDevices()
+        precondition(routes.count == 2 && routes[0].received.volume == 0.4, "Gain and hardware volume changes must not restart capture")
+        mixer.selectOutput("missing", for: "music")
+        precondition(mixer.sound("music").outputDeviceUID == "usb", "Reject unavailable selections")
+        state.devices = [speaker]
+        mixer.refreshDevices()
+        precondition(routes[0].stopped && !routes[1].stopped && mixer.status("music") == "Waiting for output")
+        precondition(mixer.sound("music").outputDeviceUID == "usb", "Disconnect must retain device preference")
+        state.devices.append(AudioDevice(id: 8, uid: "usb", name: "USB headphones", sampleRate: 44100))
+        mixer.refreshDevices()
+        await Task.yield()
+        precondition(routes.count == 3 && routes[2].outputDeviceID == 8 && routes[2].received.bands[0] == 3,
+                     "Reconnect must resolve persistent UID to new hardware ID and restore DSP")
+        state.devices[1].sampleRate = 48000
+        mixer.refreshDevices()
+        await Task.yield()
+        precondition(routes.count == 4 && routes[2].stopped && !routes[1].stopped, "Only the changed destination must restart")
+        mixer.selectOutput(nil, for: "music")
+        await Task.yield()
+        precondition(routes.count == 5 && routes[4].outputDeviceID == 1 && mixer.sound("music").outputDeviceUID == nil)
+        mixer.setPower(false)
+        mixer.selectOutput("usb", for: "music")
+        state.output = 8
+        mixer.refreshDevices()
+        await Task.yield()
+        precondition(routes.count == 5 && routes.allSatisfy(\.stopped), "Off must not create engines for device changes")
+        let restored = MixerStore(preferences: prefs, monitorHardware: false, inventory: { apps }, readDevices: { state }, makeRoute: {
+            fatalError("Restoring Off must not open a route")
+        })
+        precondition(restored.sound("music").outputDeviceUID == "usb" && restored.sound("music").volume == 0.4)
+        mixer.setPower(true)
+        await Task.yield()
+        precondition(routes.count == 7 && routes.suffix(2).allSatisfy { $0.outputDeviceID == 8 })
+        mixer.selectOutput("speakers", for: "music")
+        mixer.selectOutput("usb", for: "music")
+        await Task.yield()
+        precondition(routes[7].stopped && routes[7].processes.isEmpty && routes[8].outputDeviceID == 8,
+                     "Rapid switching must cancel stale queued starts")
+        mixer.setPower(false)
+        let oldData = Data(#"{"volume":0.5,"muted":false,"balance":0,"bands":[0,0,0,0,0,0,0,0,0,0]}"#.utf8)
+        let old = try! JSONDecoder().decode(AppSoundSettings.self, from: oldData)
+        precondition(old.outputDeviceUID == nil && old.volume == 0.5, "Existing saved settings must migrate without loss")
+        print("Routing checks passed: independent outputs, queued callbacks, live gain, disconnect/reconnect, sample rate changes, rapid switching, persistence and Off.")
     }
 }

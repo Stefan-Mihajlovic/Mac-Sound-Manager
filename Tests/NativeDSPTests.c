@@ -28,7 +28,35 @@ static void *producer(void *context) {
     for (int i = 0; i < 20000; ++i) { msm_push(p, input, input, 256, 1); msm_set_gain(p, (i % 200) / 100.0f); }
     return NULL;
 }
+static void eqReturnToFlat(void) {
+    // Exercise the slowest band: returning to identity must preserve its decay,
+    // then settle back to transparent stereo output (including interleaved IO).
+    const double rates[] = {8000, 44100, 48000, 96000, 384000};
+    for (unsigned rate = 0; rate < sizeof(rates) / sizeof(rates[0]); ++rate) {
+        MSMAudioPipe *p = msm_create(rates[rate]);
+        msm_set_playback(p, true);
+        msm_set_band(p, 0, 12);
+        float input[512], output[512];
+        for (int block = 0; block < 1200; ++block) {
+            if (block == 100) msm_set_band(p, 0, 0);
+            if (block == 700) msm_set_band(p, 0, -6); // Reactivate a bypassed band.
+            if (block == 800) msm_set_band(p, 0, 0);
+            for (int i = 0; i < 256; ++i) {
+                input[2*i] = (float)(0.02 * sin(2 * 3.141592653589793 * 32 * (block*256+i) / rates[rate]));
+                input[2*i+1] = -0.5f * input[2*i];
+            }
+            msm_push(p, input, input+1, 256, 2);
+            msm_render(p, output, output+1, 256, 2);
+            for (int i = 0; i < 512; ++i) {
+                assert(isfinite(output[i]));
+                if (block == 1199) assert(fabsf(output[i] - input[i]) < 0.00002f);
+            }
+        }
+        msm_destroy(p);
+    }
+}
 int main(void) {
+    eqReturnToFlat();
     assert(msm_create(NAN) == NULL && msm_create(0) == NULL);
     MSMAudioPipe *p = msm_create(48000); assert(p);
     float left[256], right[256];

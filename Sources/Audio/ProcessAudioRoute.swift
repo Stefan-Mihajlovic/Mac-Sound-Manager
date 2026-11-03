@@ -6,7 +6,7 @@ protocol AppAudioRouting: AnyObject {
     var processes: [AudioObjectID] { get }
     var peak: Float { get }
     var onInterruption: (() -> Void)? { get set }
-    func start(processes: [AudioObjectID], settings: AppSoundSettings) async throws
+    func start(processes: [AudioObjectID], settings: AppSoundSettings, outputDeviceID: AudioObjectID) async throws
     func apply(_ settings: AppSoundSettings)
     func stop()
 }
@@ -28,7 +28,7 @@ final class ProcessAudioRoute: AppAudioRouting {
 
     var peak: Float { pipe.map(msm_peak) ?? 0 }
 
-    func start(processes: [AudioObjectID], settings: AppSoundSettings) async throws {
+    func start(processes: [AudioObjectID], settings: AppSoundSettings, outputDeviceID: AudioObjectID) async throws {
         stop()
         self.processes = processes
         do {
@@ -78,6 +78,17 @@ final class ProcessAudioRoute: AppAudioRouting {
 
             let engine = AVAudioEngine()
             self.engine = engine
+            guard let outputUnit = engine.outputNode.audioUnit, outputDeviceID != 0 else {
+                throw AudioFailure(message: "The selected output device is unavailable.")
+            }
+            var selectedDevice = outputDeviceID
+            try Hardware.check(AudioUnitSetProperty(outputUnit, kAudioOutputUnitProperty_CurrentDevice,
+                kAudioUnitScope_Global, 0, &selectedDevice, UInt32(MemoryLayout<AudioObjectID>.size)),
+                "Could not select the app’s output device")
+            let outputFormat = engine.outputNode.inputFormat(forBus: 0)
+            guard outputFormat.sampleRate > 0, outputFormat.channelCount > 0 else {
+                throw AudioFailure(message: "The selected device has no usable audio output.")
+            }
             let source = AVAudioSourceNode(format: audioFormat) { _, _, frames, output -> OSStatus in
                 let buffers = UnsafeMutableAudioBufferListPointer(output)
                 for buffer in buffers { if let data = buffer.mData { memset(data, 0, Int(buffer.mDataByteSize)) } }
@@ -87,9 +98,19 @@ final class ProcessAudioRoute: AppAudioRouting {
             }
             engine.attach(source)
             engine.connect(source, to: engine.mainMixerNode, format: audioFormat)
+            engine.connect(engine.mainMixerNode, to: engine.outputNode, format: outputFormat)
             engine.prepare()
             try engine.start()
             try Hardware.check(AudioDeviceStart(aggregateID, ioProc), "Could not start audio capture")
+
+            configurationObserver = NotificationCenter.default.addObserver(forName: .AVAudioEngineConfigurationChange,
+                object: engine, queue: .main) { [weak self] _ in
+                Task { @MainActor in
+                    guard let self, self.engine === engine else { return }
+                    self.stop()
+                    self.onInterruption?()
+                }
+            }
 
             // Preflight with original audio untouched, until permission and a real signal are confirmed.
             while true {
@@ -103,14 +124,6 @@ final class ProcessAudioRoute: AppAudioRouting {
                         UInt32(MemoryLayout<UnsafeMutableRawPointer>.size), &updated), "Could not route app audio")
                     msm_set_playback(pipe, true)
                     isActive = true
-                    configurationObserver = NotificationCenter.default.addObserver(forName: .AVAudioEngineConfigurationChange,
-                        object: engine, queue: .main) { [weak self] _ in
-                        Task { @MainActor in
-                            guard let self, self.isActive else { return }
-                            self.stop()
-                            self.onInterruption?()
-                        }
-                    }
                     return
                 }
                 try await Task.sleep(for: .milliseconds(25))

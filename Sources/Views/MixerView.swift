@@ -1,7 +1,12 @@
 import SwiftUI
 
+enum MixerLayout {
+    static let headerHeight: CGFloat = 52
+}
+
 struct MixerView: View {
     @Bindable var mixer: MixerStore
+    @Binding var systemDevicesExpanded: Bool
     @State private var showingSearch = false
     @FocusState private var searchFocused: Bool
     @Environment(\.colorScheme) private var colorScheme
@@ -9,6 +14,8 @@ struct MixerView: View {
     var body: some View {
         HSplitView {
             VStack(spacing: 0) {
+                SystemAudioControls(mixer: mixer, expanded: $systemDevicesExpanded)
+                Divider().opacity(0.5)
                 HStack(spacing: 10) {
                     if showingSearch {
                         Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
@@ -52,7 +59,6 @@ struct MixerView: View {
                     Image(systemName: "hifispeaker").font(.system(size: 11))
                     Text(mixer.outputName).lineLimit(1)
                     Spacer(minLength: 8)
-                    if !mixer.isPoweredOn { Text("Bypassed") }
                 }
                 .font(.system(size: 11)).foregroundStyle(.secondary)
                 .padding(.horizontal, 22).padding(.vertical, 13)
@@ -125,6 +131,12 @@ struct ApplicationRow: View {
                     mixer.update(app.id) { $0.volume = value }
                 }), in: 0...2).accessibilityLabel("\(app.name) volume")
             }
+            if mixer.isPoweredOn && mixer.armedIDs.contains(app.id) {
+                HStack {
+                    Spacer()
+                    Text(mixer.status(app.id)).font(.caption).foregroundStyle(.secondary)
+                }
+            }
         }
         .padding(12)
         .background(mixer.selectedID == app.id ? Color.accentColor.opacity(0.10) : Color.primary.opacity(0.025),
@@ -169,7 +181,7 @@ struct PowerButton: View {
         }.modifier(MixerControlStyle())
             .accessibilityLabel(mixer.isPoweredOn ? "Turn mixer off" : "Turn mixer on")
             .accessibilityValue(mixer.isPoweredOn ? "On" : "Off")
-            .help(mixer.isPoweredOn ? "Bypass all processing" : "Restore saved mix")
+            .help(mixer.isPoweredOn ? "Turn mixer off" : "Restore saved mix")
     }
 }
 
@@ -224,7 +236,7 @@ struct ChannelStrip: View {
                     in: RoundedRectangle(cornerRadius: 10))
         .contextMenu {
             Button("Reset volume") { mixer.update(app.id) { $0.volume = 1; $0.muted = false } }
-            Button(mixer.armedIDs.contains(app.id) ? "Bypass" : "Enable") {
+            Button(mixer.armedIDs.contains(app.id) ? "Disable processing" : "Enable processing") {
                 if mixer.armedIDs.contains(app.id) { mixer.disable(app.id) } else { mixer.enable(app) }
             }
         }
@@ -256,5 +268,160 @@ struct MixerNotice: View {
             Text(text).font(.caption).frame(maxWidth: .infinity, alignment: .leading)
             Button(action: dismiss) { Image(systemName: "xmark") }.buttonStyle(.plain).help("Dismiss")
         }.padding(12).background(Color.orange.opacity(0.1))
+    }
+}
+
+
+struct AppOutputMenu: View {
+    let app: AudioApplication
+    let mixer: MixerStore
+    var body: some View {
+        Menu {
+            Picker("Output for \(app.name)", selection: Binding(
+                get: { mixer.sound(app.id).outputDeviceUID ?? "" },
+                set: { mixer.selectOutput($0.isEmpty ? nil : $0, for: app.id) }
+            )) {
+                Text("System output · \(mixer.outputName)").tag("")
+                ForEach(mixer.devices.devices.filter(\.hasOutput)) { device in
+                    Text(device.name).tag(device.uid)
+                }
+                if let uid = mixer.sound(app.id).outputDeviceUID,
+                   !mixer.devices.devices.contains(where: { $0.uid == uid && $0.hasOutput }) {
+                    Text(mixer.outputLabel(app.id)).tag(uid).disabled(true)
+                }
+            }.pickerStyle(.inline).labelsHidden()
+        } label: {
+            Label(mixer.outputLabel(app.id), systemImage: "hifispeaker")
+                .lineLimit(1)
+        }
+        .fixedSize(horizontal: false, vertical: true)
+        .accessibilityLabel("Output for \(app.name)")
+        .help("\(app.name) → \(mixer.outputLabel(app.id))")
+    }
+}
+
+struct SystemAudioControls: View {
+    let mixer: MixerStore
+    @Binding var expanded: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    var body: some View {
+        VStack(spacing: 0) {
+            Button { expanded.toggle() } label: {
+                HStack(spacing: 8) {
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 10, weight: .semibold)).frame(width: 8)
+                        .rotationEffect(.degrees(expanded ? 90 : 0))
+                        .animation(revealAnimation, value: expanded)
+                    Label("System devices", systemImage: "speaker.wave.2")
+                        .font(.system(size: 12, weight: .medium))
+                    Spacer()
+                }
+                .padding(.horizontal, 16)
+                .frame(height: MixerLayout.headerHeight)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("System devices")
+            .accessibilityValue(expanded ? "Expanded" : "Collapsed")
+            VerticalRevealLayout(progress: expanded ? 1 : 0) {
+                deviceControls
+                    // Native menus and sliders keep their full size and do not
+                    // inherit the reveal animation when hardware values update.
+                    .transaction { $0.animation = nil }
+            }
+            .clipped()
+            .allowsHitTesting(expanded)
+            .accessibilityHidden(!expanded)
+            .animation(revealAnimation, value: expanded)
+        }
+    }
+
+    private var revealAnimation: Animation? {
+        reduceMotion ? nil : .easeInOut(duration: 0.22)
+    }
+
+    private var deviceControls: some View {
+        VStack(spacing: 16) {
+            ForEach(SystemAudioRole.allCases) { role in
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack(spacing: 8) {
+                        Image(systemName: role.symbol)
+                            .foregroundStyle(.secondary)
+                            .frame(width: 18)
+                        Text(role.rawValue)
+                            .frame(width: 86, alignment: .leading)
+                        Menu {
+                            Picker(role.rawValue, selection: Binding(
+                                get: { mixer.devices.selected(role) },
+                                set: { mixer.selectSystemDevice($0, role: role) }
+                            )) {
+                                if !mixer.devices.choices(role).contains(where: { $0.id == mixer.devices.selected(role) }) {
+                                    Text("Unavailable").tag(mixer.devices.selected(role))
+                                }
+                                ForEach(mixer.devices.choices(role)) { device in
+                                    Text(device.name).tag(device.id)
+                                }
+                            }.pickerStyle(.inline).labelsHidden()
+                        } label: {
+                            HStack(spacing: 6) {
+                                Text(mixer.devices.choices(role).first(where: { $0.id == mixer.devices.selected(role) })?.name ?? "Unavailable")
+                                    .lineLimit(1).truncationMode(.middle)
+                                Spacer(minLength: 0)
+                                Image(systemName: "chevron.down")
+                                    .font(.system(size: 9, weight: .semibold))
+                                    .foregroundStyle(.secondary)
+                            }
+                            .padding(.horizontal, 9).padding(.vertical, 6)
+                            .background(Color.primary.opacity(0.045), in: RoundedRectangle(cornerRadius: 6))
+                            .contentShape(Rectangle())
+                        }
+                        .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden)
+                        .foregroundStyle(.primary)
+                        .frame(maxWidth: 240)
+                        .accessibilityLabel("System \(role.rawValue.lowercased()) device")
+                        .disabled(mixer.devices.choices(role).isEmpty)
+                        Spacer(minLength: 0)
+                    }
+                    if role != .alerts,
+                       let device = mixer.devices.devices.first(where: { $0.id == mixer.devices.selected(role) }) {
+                        if let level = role == .input ? device.inputVolume : device.outputVolume {
+                            HStack {
+                                Slider(value: Binding(get: { Double(level) }, set: { mixer.setSystemVolume(Float($0), role: role) }), in: 0...1)
+                                    .accessibilityLabel("System \(role.rawValue.lowercased()) volume")
+                                Text("\(Int((level * 100).rounded()))%")
+                                    .monospacedDigit().frame(width: 36, alignment: .trailing)
+                            }.padding(.leading, 26)
+                        } else {
+                            Text("Volume controlled by device").foregroundStyle(.secondary).padding(.leading, 26)
+                        }
+                    }
+                }
+            }
+        }.font(.system(size: 12))
+            .padding(.horizontal, 16).padding(.bottom, 18)
+            .fixedSize(horizontal: false, vertical: true)
+    }
+}
+
+/// Animates a numeric reveal fraction while always measuring and placing the
+/// content at its natural height. No zero/nil frame switch or measurement-state
+/// feedback loop, and interrupted animations continue from the current fraction.
+private struct VerticalRevealLayout: Layout {
+    var progress: CGFloat
+
+    var animatableData: CGFloat {
+        get { progress }
+        set { progress = newValue }
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        guard let content = subviews.first else { return .zero }
+        let size = content.sizeThatFits(ProposedViewSize(width: proposal.width, height: nil))
+        return CGSize(width: size.width, height: size.height * min(1, max(0, progress)))
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        subviews.first?.place(at: bounds.origin, anchor: .topLeading,
+                             proposal: ProposedViewSize(width: bounds.width, height: nil))
     }
 }

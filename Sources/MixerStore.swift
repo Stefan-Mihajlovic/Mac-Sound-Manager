@@ -11,8 +11,13 @@ final class MixerStore {
     var enabledIDs: Set<String> = []
     var startingIDs: Set<String> = []
     var failedIDs: Set<String> = []
-    var meters: [String: Float] = [:]
     var outputName = "Output"
+    private(set) var devices = AudioDeviceState()
+    private var routeDestinations: [String: AudioDestination] = [:]
+    private var routeProcesses: [String: Set<AudioObjectID>] = [:]
+    private var deviceObservation: AudioDeviceObservation?
+    private var observedDevices: [AudioObjectID] = []
+    private let readDevices: @MainActor () throws -> AudioDeviceState
     var notice: String?
     var search = ""
     private(set) var isPoweredOn = true
@@ -21,7 +26,6 @@ final class MixerStore {
     private var routes: [String: any AppAudioRouting] = [:]
     private var starts: [String: Task<Void, Never>] = [:]
     private var refreshTimer: Timer?
-    private var meterTimer: Timer?
     private var observers: [NSObjectProtocol] = []
     private var processListener: AudioObjectPropertyListenerBlock?
     private var outputID: AudioObjectID = 0
@@ -41,10 +45,12 @@ final class MixerStore {
 
     init(preferences: UserDefaults = .standard, monitorHardware: Bool = true,
          inventory: @escaping @MainActor () -> [AudioApplication] = { Hardware.applications() },
+         readDevices: (@MainActor () throws -> AudioDeviceState)? = nil,
          makeRoute: @escaping @MainActor () -> any AppAudioRouting = { ProcessAudioRoute() }) {
         self.preferences = preferences
         self.monitorHardware = monitorHardware
         self.inventory = inventory
+        self.readDevices = readDevices ?? { monitorHardware ? try Hardware.deviceState() : .fixture }
         self.makeRoute = makeRoute
         if let data = preferences.data(forKey: persistenceKey),
            let saved = try? JSONDecoder().decode([String: AppSoundSettings].self, from: data) {
@@ -58,21 +64,7 @@ final class MixerStore {
         armedIDs = Set(preferences.stringArray(forKey: armedKey) ?? [])
         refresh()
         guard monitorHardware else { return }
-        refreshTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
-            Task { @MainActor in self?.refresh() }
-        }
-        meterTimer = Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { [weak self] _ in
-            Task { @MainActor in
-                guard let self else { return }
-                for (id, route) in self.routes { self.meters[id] = route.peak }
-            }
-        }
-        let listener: AudioObjectPropertyListenerBlock = { [weak self] _, _ in
-            Task { @MainActor in self?.refresh() }
-        }
-        processListener = listener
-        var property = Hardware.address(kAudioHardwarePropertyProcessObjectList)
-        AudioObjectAddPropertyListenerBlock(Hardware.system, &property, .main, listener)
+        updateAudioMonitoring()
         for name in [NSWorkspace.didLaunchApplicationNotification, NSWorkspace.didTerminateApplicationNotification] {
             observers.append(NSWorkspace.shared.notificationCenter.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
                 Task { @MainActor in self?.refresh() }
@@ -82,42 +74,137 @@ final class MixerStore {
             object: nil, queue: .main) { [weak self] _ in Task { @MainActor in
                 self?.sleeping = true
                 self?.stopRoutes()
+                self?.updateAudioMonitoring()
             } })
         observers.append(NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didWakeNotification,
             object: nil, queue: .main) { [weak self] _ in Task { @MainActor in
                 self?.sleeping = false
                 self?.failedIDs.removeAll()
                 self?.refresh()
+                self?.updateAudioMonitoring()
             } })
         observers.append(NotificationCenter.default.addObserver(forName: NSApplication.willTerminateNotification,
             object: nil, queue: .main) { [weak self] _ in MainActor.assumeIsolated { self?.stopRoutes() } })
     }
 
+    private func updateAudioMonitoring() {
+        refreshTimer?.invalidate()
+        refreshTimer = nil
+        var property = Hardware.address(kAudioHardwarePropertyProcessObjectList)
+        if let processListener {
+            AudioObjectRemovePropertyListenerBlock(Hardware.system, &property, .main, processListener)
+            self.processListener = nil
+        }
+        // Off/sleep must stop background discovery as well as the audio engines.
+        // App launch/exit notifications and manual refresh still update the list.
+        guard monitorHardware, isPoweredOn, !sleeping else { return }
+        refreshTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
+            Task { @MainActor in self?.refreshAudioActivity() }
+        }
+        refreshTimer?.tolerance = 0.2
+        let listener: AudioObjectPropertyListenerBlock = { [weak self] _, _ in
+            Task { @MainActor in self?.refreshAudioActivity() }
+        }
+        processListener = listener
+        AudioObjectAddPropertyListenerBlock(Hardware.system, &property, .main, listener)
+    }
+
+    func refreshAudioActivity() {
+        // A timer/listener callback may already be queued when power is turned off.
+        guard isPoweredOn, !sleeping else { return }
+        refresh()
+    }
+
     func refresh() {
-        applications = inventory()
+        guard !sleeping else { return }
+        let next = inventory()
+        // Inventory returns fresh icons/values on every poll. Publish only meaningful
+        // changes so an idle mixer does not rebuild its SwiftUI list every second.
+        if !applications.elementsEqual(next, by: { old, new in
+            old.id == new.id && old.name == new.name && old.isPlaying == new.isPlaying
+                && Set(old.processes) == Set(new.processes)
+        }) {
+            applications = next
+        }
         if selectedID == nil || !applications.contains(where: { $0.id == selectedID }) { selectedID = applications.first?.id }
+        refreshDevices()
+    }
+
+    func refreshDevices() {
         guard !sleeping else { return }
         do {
-            let current = monitorHardware ? try Hardware.defaultOutput() : AudioObjectID(1)
-            let rate = monitorHardware ? (try? Hardware.value(current, kAudioDevicePropertyNominalSampleRate, initial: Double(0))) ?? 0 : 48000
-            if current != outputID || rate != outputRate {
-                stopRoutes()
-                failedIDs.removeAll()
-            }
+            let next = try readDevices()
+            let current = next.output
+            let rate = next.devices.first { $0.id == current }?.sampleRate ?? 0
+            // Process taps follow the source's hardware format. Rebuild when its
+            // default output changes, even if playback is pinned elsewhere.
+            let captureChanged = current != outputID || rate != outputRate
+            let topologyChanged = devices.devices.map(\.destination) != next.devices.map(\.destination)
+            if captureChanged { stopRoutes() }
+            if captureChanged || topologyChanged { failedIDs.removeAll() }
             outputID = current; outputRate = rate
-            outputName = monitorHardware ? try Hardware.string(current, kAudioObjectPropertyName) : "Test output"
-            for (id, route) in routes {
+            if devices != next { devices = next }
+            let name = next.devices.first { $0.id == current }?.name ?? "No output"
+            if outputName != name { outputName = name }
+            observeDevices()
+            for id in Array(routes.keys) {
                 let processes = applications.first { $0.id == id }?.processes ?? []
-                if Set(processes) != Set(route.processes) { detach(id) }
+                if Set(processes) != routeProcesses[id] || routeDestinations[id] != destination(id) {
+                    detach(id)
+                }
             }
             for app in applications where isPoweredOn && armedIDs.contains(app.id) && !failedIDs.contains(app.id) {
                 if routes[app.id] == nil && !app.processes.isEmpty { connect(app) }
             }
         } catch {
             stopRoutes()
-            outputName = "No output"
             notice = error.localizedDescription
         }
+    }
+
+    private func observeDevices() {
+        guard monitorHardware else { return }
+        let ids = devices.devices.map(\.id).sorted()
+        guard deviceObservation == nil || ids != observedDevices else { return }
+        observedDevices = ids
+        deviceObservation = AudioDeviceObservation(devices: ids) { [weak self] in
+            Task { @MainActor in self?.refreshDevices() }
+        }
+    }
+
+    func destination(_ id: String) -> AudioDestination? {
+        let uid = sound(id).outputDeviceUID
+        return devices.devices.first {
+            $0.hasOutput && (uid == nil ? $0.id == devices.output : $0.uid == uid)
+        }?.destination
+    }
+
+    func outputLabel(_ id: String) -> String {
+        guard let uid = sound(id).outputDeviceUID else { return "System output" }
+        if let device = devices.devices.first(where: { $0.uid == uid && $0.hasOutput }) { return device.name }
+        return "\(sound(id).outputDeviceName ?? "Selected device") · disconnected"
+    }
+
+    func selectOutput(_ uid: String?, for id: String) {
+        guard uid == nil || devices.devices.contains(where: { $0.uid == uid && $0.hasOutput }) else { return }
+        update(id) {
+            $0.outputDeviceUID = uid
+            $0.outputDeviceName = devices.devices.first { $0.uid == uid }?.name
+        }
+    }
+
+    func selectSystemDevice(_ id: AudioObjectID, role: SystemAudioRole) {
+        do { try Hardware.setDefaultDevice(id, role: role); refreshDevices() }
+        catch { notice = error.localizedDescription }
+    }
+
+    func setSystemVolume(_ level: Float, role: SystemAudioRole) {
+        guard role != .alerts else { return }
+        do {
+            try Hardware.setVolume(level, id: devices.selected(role),
+                scope: role == .input ? kAudioDevicePropertyScopeInput : kAudioDevicePropertyScopeOutput)
+            refreshDevices()
+        } catch { notice = error.localizedDescription }
     }
 
     func sound(_ id: String) -> AppSoundSettings { settings[id] ?? AppSoundSettings() }
@@ -165,10 +252,12 @@ final class MixerStore {
 
     /// A control change is intent to use that setting, including before an audio process exists.
     func update(_ id: String, _ change: (inout AppSoundSettings) -> Void) {
-        var value = sound(id)
+        let previous = sound(id)
+        var value = previous
         change(&value)
         settings[id] = value.validated
-        routes[id]?.apply(value.validated)
+        if previous.outputDeviceUID != value.outputDeviceUID { detach(id) }
+        else { routes[id]?.apply(value.validated) }
         if let data = try? JSONEncoder().encode(settings) { preferences.set(data, forKey: persistenceKey) }
         armedIDs.insert(id)
         failedIDs.remove(id)
@@ -184,7 +273,8 @@ final class MixerStore {
     }
 
     private func connect(_ app: AudioApplication) {
-        guard isPoweredOn, !sleeping, routes[app.id] == nil else { return }
+        guard isPoweredOn, !sleeping, routes[app.id] == nil,
+              let target = destination(app.id) else { return }
         notice = nil
         let route = makeRoute()
         route.onInterruption = { [weak self, weak route] in
@@ -193,17 +283,22 @@ final class MixerStore {
             // A device reconfiguration can be retried on the next inventory refresh.
         }
         routes[app.id] = route
+        routeDestinations[app.id] = target
+        routeProcesses[app.id] = Set(app.processes)
         startingIDs.insert(app.id)
         starts[app.id] = Task { [weak self] in
-            guard let self else { return }
+            guard let self, !Task.isCancelled, isPoweredOn, routes[app.id] === route else { return }
             do {
-                try await route.start(processes: app.processes, settings: sound(app.id))
+                try await route.start(processes: app.processes, settings: sound(app.id), outputDeviceID: target.id)
                 guard !Task.isCancelled, routes[app.id] === route else { return }
                 enabledIDs.insert(app.id)
             } catch is CancellationError {
             } catch {
                 if routes[app.id] === route {
+                    route.stop()
                     routes.removeValue(forKey: app.id)
+                    routeDestinations.removeValue(forKey: app.id)
+                    routeProcesses.removeValue(forKey: app.id)
                     failedIDs.insert(app.id)
                     notice = error.localizedDescription
                 }
@@ -221,9 +316,11 @@ final class MixerStore {
         detach(id)
     }
     private func detach(_ id: String) {
+        routeProcesses.removeValue(forKey: id)
+        routeDestinations.removeValue(forKey: id)
         starts.removeValue(forKey: id)?.cancel()
         routes.removeValue(forKey: id)?.stop()
-        startingIDs.remove(id); enabledIDs.remove(id); meters.removeValue(forKey: id)
+        startingIDs.remove(id); enabledIDs.remove(id)
     }
     private func stopRoutes() { for id in Array(routes.keys) { detach(id) } }
     private func persistArmed() { preferences.set(Array(armedIDs).sorted(), forKey: armedKey) }
@@ -236,10 +333,12 @@ final class MixerStore {
         failedIDs.removeAll()
         notice = nil
         if enabled { refresh() } else { stopRoutes() }
+        updateAudioMonitoring()
     }
 
     func status(_ id: String) -> String {
-        if !isPoweredOn { return "Bypassed" }
+        if !isPoweredOn { return "Off" }
+        if armedIDs.contains(id), destination(id) == nil { return "Waiting for output" }
         if failedIDs.contains(id) { return "Unavailable" }
         if enabledIDs.contains(id) { return sound(id).muted ? "Muted" : "On" }
         if armedIDs.contains(id) { return "Ready" }

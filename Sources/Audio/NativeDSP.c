@@ -12,6 +12,7 @@ struct MSMAudioPipe {
     _Atomic float gain, balance, bands[BANDS], peak;
     _Atomic bool playback, signal;
     double sampleRate;
+    float smoothing, release;
     float smoothGain, smoothBalance, limiterGain;
     Biquad filters[BANDS];
 };
@@ -22,6 +23,8 @@ MSMAudioPipe *msm_create(double rate) {
     MSMAudioPipe *p = calloc(1, sizeof(*p));
     if (!p) return NULL;
     p->sampleRate = rate;
+    p->smoothing = (float)(1 - exp(-1 / (rate * 0.010)));
+    p->release = (float)(1 - exp(-1 / (rate * 0.100)));
     atomic_init(&p->readIndex, 0); atomic_init(&p->writeIndex, 0);
     atomic_init(&p->underruns, 0); atomic_init(&p->gain, 1);
     atomic_init(&p->balance, 0); atomic_init(&p->peak, 0);
@@ -78,14 +81,21 @@ void msm_render(MSMAudioPipe *p, float *left, float *right, uint32_t frames, uin
     const bool enabled = atomic_load_explicit(&p->playback, memory_order_acquire);
     const float target = atomic_load_explicit(&p->gain, memory_order_relaxed);
     const float balance = atomic_load_explicit(&p->balance, memory_order_relaxed);
-    const float smoothing = (float)(1 - exp(-1 / (p->sampleRate * 0.010)));
-    const float release = (float)(1 - exp(-1 / (p->sampleRate * 0.100)));
+    const float smoothing = p->smoothing;
+    const float release = p->release;
+    Biquad *active[BANDS];
+    int activeCount = 0;
     for (int b = 0; b < BANDS; ++b) {
         float desired = atomic_load_explicit(&p->bands[b], memory_order_relaxed);
         float old = p->filters[b].db;
         // Slew coefficients over successive buffers rather than abruptly swapping filters.
         float db = isnan(old) ? desired : old + bounded(desired - old, -0.25f, 0.25f);
         if (db != old) configure(&p->filters[b], frequencies[b], p->sampleRate, db);
+        Biquad *f = &p->filters[b];
+        // A flat filter is identity only after its previous EQ tail has drained.
+        // Keep that tail and coefficient slewing intact when returning to flat.
+        if (db != 0 || f->z1[0] != 0 || f->z1[1] != 0 || f->z2[0] != 0 || f->z2[1] != 0)
+            active[activeCount++] = f;
     }
     float peak = 0;
     bool underrun = false;
@@ -95,7 +105,7 @@ void msm_render(MSMAudioPipe *p, float *left, float *right, uint32_t frames, uin
         else underrun = true;
         p->smoothGain += (target - p->smoothGain) * smoothing;
         p->smoothBalance += (balance - p->smoothBalance) * smoothing;
-        for (int b = 0; b < BANDS; ++b) { l = filter(&p->filters[b], l, 0); rr = filter(&p->filters[b], rr, 1); }
+        for (int b = 0; b < activeCount; ++b) { l = filter(active[b], l, 0); rr = filter(active[b], rr, 1); }
         l *= p->smoothGain * (1 - fmaxf(0, p->smoothBalance));
         rr *= p->smoothGain * (1 + fminf(0, p->smoothBalance));
         float maximum = fmaxf(fabsf(l), fabsf(rr));

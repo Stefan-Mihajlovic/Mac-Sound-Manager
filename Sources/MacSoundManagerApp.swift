@@ -4,9 +4,10 @@ import SwiftUI
 struct MacSoundManagerApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     @State private var mixer = MixerStore()
+    @State private var systemDevicesExpanded = false
     var body: some Scene {
         Window("Mac Sound Manager", id: "mixer") {
-            MixerRootView(mixer: mixer, appDelegate: appDelegate)
+            MixerRootView(mixer: mixer, appDelegate: appDelegate, systemDevicesExpanded: $systemDevicesExpanded)
                 .tint(.blue).frame(minWidth: 880, minHeight: 520)
         }
         .defaultSize(width: 1020, height: 600)
@@ -24,7 +25,7 @@ struct MacSoundManagerApp: App {
             get: { appDelegate.appearance.showInMenuBar },
             set: { appDelegate.appearance.setMenuBarVisible($0) }
         )) {
-            QuickMixer(mixer: mixer)
+            QuickMixer(mixer: mixer, systemDevicesExpanded: $systemDevicesExpanded)
         }
         .menuBarExtraStyle(.window)
     }
@@ -33,10 +34,11 @@ struct MacSoundManagerApp: App {
 private struct MixerRootView: View {
     let mixer: MixerStore
     let appDelegate: AppDelegate
+    @Binding var systemDevicesExpanded: Bool
     @Environment(\.openWindow) private var openWindow
 
     var body: some View {
-        MixerView(mixer: mixer)
+        MixerView(mixer: mixer, systemDevicesExpanded: $systemDevicesExpanded)
             .onAppear {
                 // Keep a scene action available even when both app icons are hidden.
                 // Reopening from Finder or Spotlight brings the mixer back.
@@ -45,47 +47,6 @@ private struct MixerRootView: View {
                     NSApp.activate(ignoringOtherApps: true)
                 }
             }
-    }
-}
-
-struct QuickMixer: View {
-    let mixer: MixerStore
-    @Environment(\.openWindow) private var openWindow
-    @Environment(\.openSettings) private var openSettings
-    private var width: CGFloat { min(650, max(320, CGFloat(mixer.applications.count) * 82 + 28)) }
-    var body: some View {
-        VStack(spacing: 0) {
-            HStack(spacing: 6) {
-                Label(mixer.outputName, systemImage: "hifispeaker")
-                    .font(.system(size: 12, weight: .medium)).lineLimit(1)
-                Spacer()
-                PowerButton(mixer: mixer)
-                MixerActions(mixer: mixer)
-            }.padding(.horizontal, 16).padding(.vertical, 12)
-            Divider()
-            if let notice = mixer.notice { MixerNotice(text: notice) { mixer.notice = nil } }
-            ScrollView(.horizontal) {
-                HStack(spacing: 6) {
-                    ForEach(mixer.applications) { app in ChannelStrip(app: app, mixer: mixer) }
-                }.padding(.horizontal, 12).padding(.vertical, 6)
-            }.frame(height: 256)
-            if mixer.applications.isEmpty { Text("No open apps").font(.caption).foregroundStyle(.secondary).padding(10) }
-            Divider()
-            HStack(spacing: 6) {
-                Button {
-                    openSettings()
-                    NSApp.activate(ignoringOtherApps: true)
-                } label: { MixerControlLabel(symbol: "gearshape") }
-                    .modifier(MixerControlStyle()).help("Settings")
-                Spacer()
-                Button {
-                    openWindow(id: "mixer")
-                    NSApp.activate(ignoringOtherApps: true)
-                } label: {
-                    MixerControlLabel(symbol: "slider.horizontal.3", title: "Open mixer")
-                }.modifier(MixerControlStyle())
-            }.padding(.horizontal, 16).padding(.vertical, 10)
-        }.frame(width: width)
     }
 }
 
