@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.4.1 — 2026-11-30
+
+- Set a background volume for each app. It plays at that percentage of its normal volume while another app is in front and returns to its normal volume when you switch back. The default is 100%.
+- Read the left and right balance percentages at the ends of the slider. Use the reset button to return to 50% on each side.
+- System device menus now align with the right edge of the panel, and the input and output volume sliders start at the left margin.
+
+The universal development DMG supports Apple Silicon and Intel Macs running macOS 14.2 or later. It is ad-hoc signed and distributed without Apple notarization.
+
 ## 0.4.0 — 2026-11-03
 
 Development release: output routing, system devices and a refined mixer.

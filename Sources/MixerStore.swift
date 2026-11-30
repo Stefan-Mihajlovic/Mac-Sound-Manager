@@ -37,6 +37,7 @@ final class MixerStore {
     private let inventory: @MainActor () -> [AudioApplication]
     private let makeRoute: @MainActor () -> any AppAudioRouting
     private let monitorHardware: Bool
+    private var frontmostID: String?
 
     var visibleApps: [AudioApplication] {
         applications.filter { search.isEmpty || $0.name.localizedCaseInsensitiveContains(search) }
@@ -52,6 +53,7 @@ final class MixerStore {
         self.inventory = inventory
         self.readDevices = readDevices ?? { monitorHardware ? try Hardware.deviceState() : .fixture }
         self.makeRoute = makeRoute
+        if monitorHardware { frontmostID = Self.currentFrontmostID() }
         if let data = preferences.data(forKey: persistenceKey),
            let saved = try? JSONDecoder().decode([String: AppSoundSettings].self, from: data) {
             settings = saved.mapValues(\.validated)
@@ -65,6 +67,10 @@ final class MixerStore {
         refresh()
         guard monitorHardware else { return }
         updateAudioMonitoring()
+        observers.append(NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didActivateApplicationNotification,
+            object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.setFrontmostApplication(Self.currentFrontmostID()) }
+            })
         for name in [NSWorkspace.didLaunchApplicationNotification, NSWorkspace.didTerminateApplicationNotification] {
             observers.append(NSWorkspace.shared.notificationCenter.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
                 Task { @MainActor in self?.refresh() }
@@ -79,6 +85,7 @@ final class MixerStore {
         observers.append(NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didWakeNotification,
             object: nil, queue: .main) { [weak self] _ in Task { @MainActor in
                 self?.sleeping = false
+                self?.setFrontmostApplication(Self.currentFrontmostID())
                 self?.failedIDs.removeAll()
                 self?.refresh()
                 self?.updateAudioMonitoring()
@@ -209,6 +216,30 @@ final class MixerStore {
 
     func sound(_ id: String) -> AppSoundSettings { settings[id] ?? AppSoundSettings() }
 
+    private static func currentFrontmostID() -> String? {
+        guard let app = NSWorkspace.shared.frontmostApplication else { return nil }
+        return app.bundleIdentifier ?? app.bundleURL?.path ?? "pid:\(app.processIdentifier)"
+    }
+
+    func setFrontmostApplication(_ id: String?) {
+        let previous = frontmostID
+        guard previous != id else { return }
+        frontmostID = id
+        for (appID, route) in routes where sound(appID).backgroundVolume != nil {
+            if previous == nil || id == nil || appID == previous || appID == id {
+                route.apply(playbackSettings(appID))
+            }
+        }
+    }
+
+    private func playbackSettings(_ id: String) -> AppSoundSettings {
+        var value = sound(id)
+        if let frontmostID, frontmostID != id {
+            value.volume *= value.backgroundVolume ?? 1
+        }
+        return value
+    }
+
     func matchesEQ(_ id: String, bands: [Double]) -> Bool {
         let current = sound(id).bands
         return current.count == bands.count && zip(current, bands).allSatisfy { abs($0 - $1) < 0.000001 }
@@ -257,7 +288,7 @@ final class MixerStore {
         change(&value)
         settings[id] = value.validated
         if previous.outputDeviceUID != value.outputDeviceUID { detach(id) }
-        else { routes[id]?.apply(value.validated) }
+        else { routes[id]?.apply(playbackSettings(id)) }
         if let data = try? JSONEncoder().encode(settings) { preferences.set(data, forKey: persistenceKey) }
         armedIDs.insert(id)
         failedIDs.remove(id)
@@ -289,7 +320,7 @@ final class MixerStore {
         starts[app.id] = Task { [weak self] in
             guard let self, !Task.isCancelled, isPoweredOn, routes[app.id] === route else { return }
             do {
-                try await route.start(processes: app.processes, settings: sound(app.id), outputDeviceID: target.id)
+                try await route.start(processes: app.processes, settings: playbackSettings(app.id), outputDeviceID: target.id)
                 guard !Task.isCancelled, routes[app.id] === route else { return }
                 enabledIDs.insert(app.id)
             } catch is CancellationError {

@@ -14,6 +14,8 @@ struct AppSoundSettings: Codable {
     var outputDeviceUID: String?
     var outputDeviceName: String?
     var volume: Double = 1
+    // Fraction of normal volume when another application is frontmost.
+    var backgroundVolume: Double?
     var muted = false
     var balance: Double = 0
     var bands = [Double](repeating: 0, count: 10)
@@ -21,6 +23,7 @@ struct AppSoundSettings: Codable {
     var validated: Self {
         var result = self
         result.volume = volume.isFinite ? min(2, max(0, volume)) : 1
+        result.backgroundVolume = backgroundVolume.flatMap { $0.isFinite ? min(1, max(0, $0)) : nil }
         result.balance = balance.isFinite ? min(1, max(-1, balance)) : 0
         result.bands = (0..<10).map { index in
             let value = bands.indices.contains(index) ? bands[index] : 0

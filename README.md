@@ -33,6 +33,8 @@ Native macOS mixer built with SwiftUI, AppKit, Core Audio, and a macOS-only DSP 
 - All open foreground apps appear, including apps with no audio session or playback.
 - Browser helpers are grouped under their parent application; icons come from macOS.
 - Set volume, mute, balance, and EQ before playback. Editing a control arms the app automatically.
+- Set each app’s background volume as a percentage of its normal volume. For example, Music at 80% with background volume at 25% plays at 20% when you switch away and returns to 80% when you come back. Background volume defaults to 100%.
+- Read the left and right percentages beside the balance slider or reset to 50% on each side.
 - Settings and armed state persist by bundle ID. Audio processes that appear later receive those settings, including after app relaunch.
 - Menu-bar popup with app icons, vertical volume sliders, percentages, and mute buttons.
 - Stacked horizontal volume rows, with a darker full-height inspector for the selected app’s ten-band EQ and L/R balance.

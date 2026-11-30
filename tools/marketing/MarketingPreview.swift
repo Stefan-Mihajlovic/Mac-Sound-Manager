@@ -81,7 +81,8 @@ private struct PreviewWindowButtons: View {
         }
         mixer.settings["com.apple.Music"] = AppSoundSettings(
             outputDeviceUID: "preview-headphones", outputDeviceName: "Studio Headphones",
-            volume: 0.8, bands: [3, 3, 2, 1, 0, 0, 1, 2, 2, 1])
+            volume: 0.8, backgroundVolume: 0.25, balance: -0.2,
+            bands: [3, 3, 2, 1, 0, 0, 1, 2, 2, 1])
         mixer.armedIDs = ["com.apple.Music", "com.microsoft.edgemac"]
         mixer.enabledIDs = mixer.armedIDs
         mixer.selectedID = "com.apple.Music"

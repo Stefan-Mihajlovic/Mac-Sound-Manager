@@ -29,6 +29,9 @@ struct AppDetailView: View {
                     Divider().opacity(0.5)
                     balanceSection
                         .padding(.horizontal, 24).padding(.vertical, 20)
+                    Divider().opacity(0.5)
+                    backgroundVolumeSection
+                        .padding(.horizontal, 24).padding(.vertical, 20)
                 }
             }
         }
@@ -133,15 +136,43 @@ struct AppDetailView: View {
     }
 
     private var balanceSection: some View {
-        HStack(spacing: 10) {
-            Text("Balance").font(.caption).foregroundStyle(.secondary)
-            Text("L").font(.caption2).foregroundStyle(.tertiary)
-            Slider(value: Binding(get: { mixer.sound(app.id).balance }, set: { value in
-                mixer.update(app.id) { $0.balance = value }
-            }), in: -1...1).frame(maxWidth: .infinity).accessibilityLabel("Stereo balance")
-            Text("R").font(.caption2).foregroundStyle(.tertiary)
-            Button { mixer.update(app.id) { $0.balance = 0 } } label: { Image(systemName: "arrow.counterclockwise") }
-                .buttonStyle(.borderless).help("Center balance")
+        let right = Int(((sound.balance + 1) * 50).rounded())
+        return VStack(spacing: 8) {
+            HStack {
+                Text("Balance").font(.subheadline.weight(.medium))
+                Spacer()
+                Button { mixer.update(app.id) { $0.balance = 0 } } label: { Image(systemName: "arrow.counterclockwise") }
+                    .buttonStyle(.borderless).help("Center balance").accessibilityLabel("Center balance")
+            }
+            HStack(spacing: 8) {
+                Text("\(100 - right)% L").frame(width: 44, alignment: .leading)
+                Slider(value: Binding(get: { mixer.sound(app.id).balance }, set: { value in
+                    mixer.update(app.id) { $0.balance = value }
+                }), in: -1...1)
+                    .accessibilityLabel("Stereo balance")
+                    .accessibilityValue("\(100 - right) percent left, \(right) percent right")
+                Text("\(right)% R").frame(width: 44, alignment: .trailing)
+            }
+            .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+        }
+    }
+
+    private var backgroundVolumeSection: some View {
+        let percent = Int(((sound.backgroundVolume ?? 1) * 100).rounded())
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text("Background volume").font(.subheadline.weight(.medium))
+                Spacer()
+                Text("\(percent)%").monospacedDigit().foregroundStyle(.secondary)
+            }
+            Slider(value: Binding(get: { mixer.sound(app.id).backgroundVolume ?? 1 }, set: { value in
+                let level = (value * 100).rounded() / 100
+                mixer.update(app.id) { $0.backgroundVolume = level == 1 ? nil : level }
+            }), in: 0...1)
+                .accessibilityLabel("Background volume")
+                .accessibilityValue("\(percent) percent of normal volume")
+            Text("When this app is in the background, it plays at \(percent)% of its normal volume.")
+                .font(.caption).foregroundStyle(.secondary)
         }
     }
 

@@ -378,9 +378,9 @@ struct SystemAudioControls: View {
                         .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden)
                         .foregroundStyle(.primary)
                         .frame(maxWidth: 240)
+                        .frame(maxWidth: .infinity, alignment: .trailing)
                         .accessibilityLabel("System \(role.rawValue.lowercased()) device")
                         .disabled(mixer.devices.choices(role).isEmpty)
-                        Spacer(minLength: 0)
                     }
                     if role != .alerts,
                        let device = mixer.devices.devices.first(where: { $0.id == mixer.devices.selected(role) }) {
@@ -390,7 +390,7 @@ struct SystemAudioControls: View {
                                     .accessibilityLabel("System \(role.rawValue.lowercased()) volume")
                                 Text("\(Int((level * 100).rounded()))%")
                                     .monospacedDigit().frame(width: 36, alignment: .trailing)
-                            }.padding(.leading, 26)
+                            }
                         } else {
                             Text("Volume controlled by device").foregroundStyle(.secondary).padding(.leading, 26)
                         }

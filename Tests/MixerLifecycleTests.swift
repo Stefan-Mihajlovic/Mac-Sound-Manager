@@ -137,8 +137,40 @@ import Observation
         precondition(queuedRoute.stopped && queuedRoute.processes.isEmpty && queuedMixer.enabledIDs.isEmpty,
                      "Power-off must cancel a queued start before it opens an audio tap")
         await routingChecks()
+        await backgroundVolumeChecks()
         print("Preset checks passed: change detection, EQ-only scope, name validation, immutable snapshots, persistence, reuse across apps and deletion without changing applied EQ.")
         print("Mixer lifecycle checks passed: idle inventory, prepared settings, first route, live update, process replacement, close/reopen persistence, bypass, helper ownership.")
+    }
+
+    @MainActor static func backgroundVolumeChecks() async {
+        let suite = "SoundManager.background.\(UUID().uuidString)"
+        let prefs = UserDefaults(suiteName: suite)!
+        defer { prefs.removePersistentDomain(forName: suite) }
+        let apps = [AudioApplication(id: "music", name: "Music", icon: nil, processes: [11]),
+                    AudioApplication(id: "game", name: "Game", icon: nil, processes: [22])]
+        var routes = [TestRoute]()
+        let mixer = MixerStore(preferences: prefs, monitorHardware: false, inventory: { apps }, makeRoute: {
+            let route = TestRoute()
+            routes.append(route)
+            return route
+        })
+        mixer.setFrontmostApplication("music")
+        mixer.update("music") { $0.volume = 1.5; $0.backgroundVolume = 0.5 }
+        mixer.update("game") { $0.volume = 0.8; $0.backgroundVolume = 0.25 }
+        await Task.yield()
+        precondition(routes[0].received.volume == 1.5 && routes[1].received.volume == 0.2)
+        mixer.setFrontmostApplication("game")
+        precondition(routes[0].received.volume == 0.75 && routes[1].received.volume == 0.8)
+        mixer.update("music") { $0.volume = 1; $0.muted = true }
+        precondition(routes[0].received.volume == 0.5 && routes[0].received.muted)
+        mixer.setFrontmostApplication("music")
+        precondition(routes.count == 2 && routes[0].received.volume == 1 && routes[0].received.muted)
+        mixer.update("game") { $0.backgroundVolume = 0 }
+        precondition(routes[1].received.volume == 0)
+        mixer.setPower(false)
+        let restored = MixerStore(preferences: prefs, monitorHardware: false, inventory: { apps })
+        precondition(restored.sound("game").volume == 0.8 && restored.sound("game").backgroundVolume == 0)
+        print("Background volume checks passed: route startup, focus changes, independent gain, mute, persistence.")
     }
 
     @MainActor static func routingChecks() async {
@@ -203,7 +235,7 @@ import Observation
         mixer.setPower(false)
         let oldData = Data(#"{"volume":0.5,"muted":false,"balance":0,"bands":[0,0,0,0,0,0,0,0,0,0]}"#.utf8)
         let old = try! JSONDecoder().decode(AppSoundSettings.self, from: oldData)
-        precondition(old.outputDeviceUID == nil && old.volume == 0.5, "Existing saved settings must migrate without loss")
+        precondition(old.outputDeviceUID == nil && old.backgroundVolume == nil && old.volume == 0.5, "Existing saved settings must migrate without loss")
         print("Routing checks passed: independent outputs, queued callbacks, live gain, disconnect/reconnect, sample rate changes, rapid switching, persistence and Off.")
     }
 }
